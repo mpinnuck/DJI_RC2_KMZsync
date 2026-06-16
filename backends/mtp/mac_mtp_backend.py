@@ -20,6 +20,7 @@ Thread safety:
 from __future__ import annotations
 
 import ctypes
+import glob
 import logging
 import os
 import re
@@ -31,6 +32,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from ctypes.util import find_library
 from typing import List, Tuple
 
 from backends.rc_backend import (
@@ -48,7 +50,42 @@ from model.rc2_mission import RC2Mission
 # Suppress native libmtp debug output globally for this process.
 os.environ.setdefault("LIBMTP_DEBUG", "0")
 
+
+def _preload_libmtp() -> None:
+    """Load libmtp into the global symbol table before importing pymtp.
+
+    Required on Intel Macs where dyld does not automatically expose libmtp
+    symbols to pymtp's ctypes bindings. Uses glob so the soname version
+    number (e.g. .9., .10.) does not need to be hardcoded.
+    """
+    candidate_paths: list[str] = []
+
+    # Let the OS resolve the current installed version first.
+    found = find_library("mtp")
+    if found:
+        candidate_paths.append(found)
+
+    # Glob for any libmtp*.dylib in known Homebrew locations.
+    for search_dir in (
+        "/opt/homebrew/lib",   # Apple Silicon Homebrew
+        "/usr/local/lib",      # Intel Homebrew
+    ):
+        candidate_paths.extend(
+            sorted(glob.glob(f"{search_dir}/libmtp*.dylib"), reverse=True)
+        )
+
+    for candidate in candidate_paths:
+        if not candidate:
+            continue
+        try:
+            ctypes.CDLL(candidate, mode=ctypes.RTLD_GLOBAL)
+            return
+        except OSError:
+            continue
+
+
 try:
+    _preload_libmtp()
     import pymtp as _pymtp
 except Exception:
     _pymtp = None
@@ -121,7 +158,12 @@ class MacMTPBackend(RCBackend):
         "mtp:DJI RC 2|Internal shared storage|Android|data"
         "|dji.go.v5|files|waypoint"
     )
-    _CAMERA_DAEMONS = {"ptpcamerad", "mscamerad"}
+    _CAMERA_DAEMONS = {
+        "ptpcamera",
+        "ptpcameraagent",
+        "ptpcamerad",
+        "mscamerad",
+    }
 
     def __init__(self, config: ConfigManager) -> None:
         super().__init__(config)
@@ -940,7 +982,7 @@ class MacMTPBackend(RCBackend):
             if match:
                 pid = int(match.group(1))
                 name = match.group(2).strip().lower()
-                if name in cls._CAMERA_DAEMONS:
+                if any(name.startswith(candidate) for candidate in cls._CAMERA_DAEMONS):
                     owners.add((pid, name))
 
             vendor_seen = False
@@ -1185,7 +1227,53 @@ class MacMTPBackend(RCBackend):
             else:
                 current = next_level
 
+        if current:
+            return current[0]
+
+        fallback = self._resolve_folder_by_suffix(segments)
+        if fallback is not None:
+            return fallback
+
         return current[0] if current else None
+
+    def _resolve_folder_by_suffix(self, segments: List[str]):
+        """Resolve a folder by matching the trailing segments anywhere in the tree."""
+        if not segments:
+            return None
+
+        wanted = [segment.strip().lower() for segment in segments if segment.strip()]
+        if not wanted:
+            return None
+
+        folders_by_parent = self._folders_by_parent()
+        all_folders = self._all_folders()
+
+        candidates = [
+            folder
+            for folder in all_folders
+            if _decode(getattr(folder, "name", "")).strip().lower() == wanted[-1]
+        ]
+
+        for folder in candidates:
+            current = folder
+            matched = True
+            for wanted_name in reversed(wanted[:-1]):
+                parent_id = int(getattr(current, "parent_id", -1))
+                parents = folders_by_parent.get(parent_id, [])
+                parent_match = None
+                for parent in parents:
+                    if _decode(getattr(parent, "name", "")).strip().lower() == wanted_name:
+                        parent_match = parent
+                        break
+                if parent_match is None:
+                    matched = False
+                    break
+                current = parent_match
+
+            if matched:
+                return folder
+
+        return None
 
     def _find_file(self, folder_path: str, filename: str):
         folder = self._resolve_folder(folder_path)

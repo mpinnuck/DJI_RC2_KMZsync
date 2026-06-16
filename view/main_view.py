@@ -10,7 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk, filedialog, messagebox
 
-_APP_VERSION = "v4.0"
+_APP_VERSION = "v4.1"
 
 
 try:
