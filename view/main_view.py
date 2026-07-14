@@ -10,7 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk, filedialog, messagebox
 
-_APP_VERSION = "v4.1"
+_APP_VERSION = "v4.2"
 
 
 try:
@@ -97,6 +97,7 @@ class MainView:
         self._rc2_connected = False
         self._rc2_last_probe_connected: bool | None = None
         self._rc2_probe_miss_streak = 0
+        self._rc2_probe_grace_until = 0.0
         self._rc2_monitor_stop = threading.Event()
         self._rc2_monitor_thread: threading.Thread | None = None
         self._rc2_scan_lock = threading.Lock()
@@ -145,7 +146,7 @@ class MainView:
     # ------------------------------------------------------------------
     def _setup_root(self) -> None:
         self._root.title("DJI RC-2  KMZ Mission Sync")
-        width, height = 1320, 940
+        width, height = 1400, 940
         self._root.minsize(920, 760)
         self._root.configure(bg=_BG)
         self._root.resizable(True, True)
@@ -264,6 +265,7 @@ class MainView:
 
         if connected:
             self._rc2_probe_miss_streak = 0
+            self._rc2_probe_grace_until = 0.0
             self._rc2_last_probe_connected = True
             self._update_connection_mode(rc2_connected=True)
 
@@ -280,6 +282,10 @@ class MainView:
 
         # A single failed probe can happen transiently while macOS USB daemons
         # race MTP. Require two consecutive misses before marking disconnected.
+        if time.monotonic() < self._rc2_probe_grace_until:
+            self._log("RC-2 probe miss ignored during post-copy-back grace period.", level="DEBUG")
+            return
+
         self._rc2_probe_miss_streak += 1
         if was_connected and self._rc2_probe_miss_streak < 2:
             self._log("RC-2 probe miss detected; waiting for confirmation.", level="DEBUG")
@@ -522,6 +528,11 @@ class MainView:
         ).pack(side=tk.LEFT)
         ttk.Button(
             mapping_header,
+            text="Delete Selected Mapping",
+            command=self._delete_selected_mapping,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(
+            mapping_header,
             text="Refresh Mapping",
             command=self._refresh_mapping,
         ).pack(side=tk.RIGHT)
@@ -733,7 +744,7 @@ class MainView:
     # Right panel — PC KMZ files
     # ------------------------------------------------------------------
     def _kmz_panel(self, parent) -> ttk.Treeview:
-        frame = tk.Frame(parent, bg=_PANEL_BG, width=320)
+        frame = tk.Frame(parent, bg=_PANEL_BG, width=380)
         frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
         frame.pack_propagate(False)
 
@@ -757,12 +768,14 @@ class MainView:
         tree_frame.grid_rowconfigure(0, weight=1)
         tree_frame.grid_columnconfigure(0, weight=1)
 
-        tree = ttk.Treeview(tree_frame, columns=("filename",),
+        tree = ttk.Treeview(tree_frame, columns=("filename", "last_written"),
                                 show="tree headings", selectmode="browse")
         tree.heading("#0", text="Folder / Path")
         tree.heading("filename", text="KMZ Filename")
+        tree.heading("last_written", text="Last Written")
         tree.column("#0", width=120, stretch=False)
-        tree.column("filename", width=190, stretch=True)
+        tree.column("filename", width=170, stretch=True)
+        tree.column("last_written", width=160, stretch=False)
 
         vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
@@ -1080,6 +1093,38 @@ class MainView:
         self._set_status("✘  KMZ delete failed.", colour=_ERROR)
         self._log(msg.replace("\n", " | "), level="ERROR")
 
+    def _delete_selected_mapping(self) -> None:
+        sel = self._mapping_tree.selection()
+        if not sel:
+            self._set_status("Select a mapping entry to delete.", colour=_ERROR)
+            self._log("Delete mapping blocked: no mapping row selected.", level="WARN")
+            return
+
+        item = self._mapping_tree.item(sel[0])
+        values = item.get("values", ())
+        source_filename = str(values[0]).strip() if len(values) > 0 else ""
+        target_guid = str(values[1]).strip() if len(values) > 1 else ""
+        if not source_filename:
+            self._set_status("Selected mapping row is missing source KMZ filename.", colour=_ERROR)
+            self._log("Delete mapping blocked: selected row has no source filename.", level="WARN")
+            return
+
+        if not messagebox.askyesno(
+            "Confirm Delete",
+            f"Delete mapping entry?\n\nSource: {source_filename}\nMission: {target_guid or 'n/a'}"
+        ):
+            return
+
+        ok, msg = self._vm.delete_copy_mapping_entry(source_filename, target_guid)
+        if ok:
+            self._set_status("Mapping entry deleted.", colour=_SUCCESS)
+            self._log(msg, level="OK")
+            self._refresh_mapping(rerender_rc2=True)
+            return
+
+        self._set_status("✘  Mapping delete failed.", colour=_ERROR)
+        self._log(msg.replace("\n", " | "), level="ERROR")
+
     def _drain_copy_queue(self) -> None:
         latest = None
         while True:
@@ -1131,6 +1176,13 @@ class MainView:
         self._log(msg.replace("\n", " | "), level="ERROR")
         self._log(f"Copy failed after {elapsed_ms} ms", level="DEBUG")
 
+        if operation == "copy_back" and self._copy_back_failure_is_not_found(msg):
+            self._rc2_probe_grace_until = max(self._rc2_probe_grace_until, time.monotonic() + 20.0)
+            self._log(
+                "Applying 20s RC-2 probe grace after copy-back file-not-found to avoid false disconnect.",
+                level="DEBUG",
+            )
+
         if self._copy_failure_indicates_disconnect(msg):
             self._rc2_connected = False
             self._rc2_last_probe_connected = False
@@ -1156,6 +1208,15 @@ class MainView:
             "device not found",
         )
         return any(marker in text for marker in markers)
+
+    @staticmethod
+    def _copy_back_failure_is_not_found(message: str) -> bool:
+        text = (message or "").lower()
+        return (
+            "mtp file not found" in text
+            or "expected mission kmz not found" in text
+            or "file not found after retries" in text
+        )
 
     def _drain_delete_queue(self) -> None:
         latest = None
@@ -2169,7 +2230,7 @@ class MainView:
                 item_id = self._pc_tree.insert(
                     parent_id,
                     tk.END,
-                    values=(kmz_name,),
+                    values=(kmz_name, f.last_written),
                     tags=("file",),
                 )
             else:
@@ -2179,7 +2240,7 @@ class MainView:
                     "",
                     tk.END,
                     text=kmz_name,
-                    values=("",),
+                    values=("", f.last_written),
                     tags=("file",),
                 )
             self._pc_files_by_item[item_id] = f

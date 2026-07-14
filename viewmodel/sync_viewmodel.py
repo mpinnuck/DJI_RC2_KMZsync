@@ -80,6 +80,12 @@ class SyncViewModel:
     def get_copy_mapping_summary(self) -> tuple[list[dict[str, str]], str, str]:
         return self._copy_map_service.get_summary()
 
+    def delete_copy_mapping_entry(self, source_filename: str, target_mission_guid: str = "") -> tuple[bool, str]:
+        return self._copy_map_service.delete_mapping_entry(
+            source_filename=source_filename,
+            target_mission_guid=target_mission_guid,
+        )
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
@@ -250,6 +256,14 @@ class SyncViewModel:
         Returns a sorted list of RC2Mission objects.
         """
         self._last_error = None
+        # Refresh mission listing from live backend state instead of any
+        # previously cached folder snapshot.
+        invalidate = getattr(self._rc_backend, "invalidate_cache", None)
+        if callable(invalidate):
+            try:
+                invalidate()
+            except Exception:
+                pass
         return self._mission_discovery_service.load_rc2_missions(
             root=self._config.rc2_folder,
             list_missions=self._rc_backend.list_missions,

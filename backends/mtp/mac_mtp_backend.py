@@ -842,6 +842,12 @@ class MacMTPBackend(RCBackend):
         self._file_cache = None
         self._files_by_parent_cache = None
 
+    def invalidate_cache(self) -> None:
+        """Clear preview + listing caches so refresh sees newly created missions."""
+        super().invalidate_cache()
+        self.invalidate_transfer_caches()
+        self._last_read_item_ids = {}
+
     def _wait_for_file_delete(self, folder_id: int, filename: str, timeout: float = 2.5) -> None:
         delete_deadline = time.monotonic() + timeout
         while time.monotonic() < delete_deadline:

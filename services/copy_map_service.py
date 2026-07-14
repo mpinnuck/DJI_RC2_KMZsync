@@ -172,3 +172,43 @@ class CopyMapService:
         updated_at = str(payload.get("updated_at") or "")
         note = str(payload.get("note") or "")
         return rows, updated_at, note
+
+    def delete_mapping_entry(self, *, source_filename: str, target_mission_guid: str = "") -> tuple[bool, str]:
+        """Delete a persisted mapping row, primarily keyed by source filename.
+
+        Returns (success, message)."""
+        source_key = (source_filename or "").strip()
+        target_guid = (target_mission_guid or "").strip().lower()
+        if not source_key:
+            return False, "Source KMZ filename is required to delete a mapping entry."
+
+        payload = self._load_payload()
+        by_source = payload.get("by_source") if isinstance(payload.get("by_source"), dict) else {}
+        payload["by_source"] = by_source
+
+        deleted_key: str | None = None
+        if source_key in by_source:
+            deleted_key = source_key
+        else:
+            # Fallback for legacy/non-canonical keys: match against the stored
+            # "last" row payload fields.
+            for key, value in by_source.items():
+                if not isinstance(value, dict):
+                    continue
+                last = value.get("last") if isinstance(value.get("last"), dict) else {}
+                last_source = str(last.get("source_filename") or "").strip()
+                if last_source != source_key:
+                    continue
+                last_guid = str(last.get("target_mission_guid") or "").strip().lower()
+                if target_guid and last_guid != target_guid:
+                    continue
+                deleted_key = key
+                break
+
+        if deleted_key is None:
+            return False, "Mapping entry not found."
+
+        del by_source[deleted_key]
+        payload["updated_at"] = self._now_iso()
+        self._save_payload(payload)
+        return True, f"Deleted mapping entry for {source_key}."

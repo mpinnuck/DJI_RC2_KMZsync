@@ -93,37 +93,39 @@ class SyncEngine:
         target_kmz_file: KMZFile | None,
         record_copy_mapping: Callable[[KMZFile, RC2Mission, str], None],
     ) -> tuple[bool, str]:
-        self._prepare_fresh_transfer_state(rc_backend)
         if not pc_root or not os.path.isdir(pc_root):
             return False, f"PC KMZ folder not found:\n{pc_root}"
 
-        ok_list, listed = rc_backend.list_slot_files(mission)
-        if not ok_list:
-            return False, f"Failed to list mission files:\n{listed}"
-
-        names = listed if isinstance(listed, list) else []
-        kmz_candidates = [name for name in names if str(name).lower().endswith(".kmz")]
-        if not kmz_candidates:
-            return False, "No KMZ found in selected RC-2 mission."
-
-        by_lower = {name.lower(): name for name in kmz_candidates}
-        preferred = (mission.kmz_name or "").strip().lower()
-        guid_default = f"{mission.guid}.kmz".lower()
-        if preferred and preferred in by_lower:
-            source_filename = by_lower[preferred]
-        elif guid_default in by_lower:
-            source_filename = by_lower[guid_default]
-        elif len(kmz_candidates) == 1:
-            source_filename = kmz_candidates[0]
-        else:
-            source_filename = sorted(kmz_candidates)[0]
-
         target_filename = target_kmz_file.filename if target_kmz_file is not None else f"{mission.guid}.kmz"
         dest_path = os.path.join(pc_root, target_filename)
+        source_filename = f"{mission.guid}.kmz"
 
         fd, temp_path = tempfile.mkstemp(prefix="djirc2kmzsync-copyback-", suffix=".kmz")
         os.close(fd)
         try:
+            self._prepare_fresh_transfer_state(rc_backend)
+            ok_list, listed = rc_backend.list_slot_files(mission)
+            if not ok_list:
+                return False, f"Failed to list mission files:\n{listed}"
+
+            names = listed if isinstance(listed, list) else []
+            by_lower = {str(name).strip().lower(): str(name).strip() for name in names}
+            expected_lower = source_filename.lower()
+            if expected_lower not in by_lower:
+                available_kmz = [str(name).strip() for name in names if str(name).strip().lower().endswith(".kmz")]
+                if available_kmz:
+                    available_note = ", ".join(sorted(available_kmz)[:6])
+                    return False, (
+                        "Copy from device failed:\n"
+                        f"Expected mission KMZ not found: {source_filename}\n"
+                        f"Available KMZ files: {available_note}"
+                    )
+                return False, (
+                    "Copy from device failed:\n"
+                    f"Expected mission KMZ not found: {source_filename}"
+                )
+
+            source_filename = by_lower[expected_lower]
             ok, out = rc_backend.copy_file_from_device(
                 mission.full_folder_path, source_filename, temp_path
             )

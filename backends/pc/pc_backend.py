@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from datetime import datetime
 from typing import List, Tuple
 
 from config.config_manager import ConfigManager
@@ -57,7 +58,20 @@ class PCBackend:
                         continue
                     full_path = os.path.join(folder_path, filename)
                     rel_path = os.path.relpath(full_path, root)
-                    files.append(KMZFile(filename=rel_path, full_path=full_path))
+                    try:
+                        last_written = datetime.fromtimestamp(os.path.getmtime(full_path)).strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+                    except OSError:
+                        last_written = ""
+
+                    files.append(
+                        KMZFile(
+                            filename=rel_path,
+                            full_path=full_path,
+                            last_written=last_written,
+                        )
+                    )
         except OSError as exc:
             error = f"[PCBackend] Error scanning PC folder: {exc}"
 
