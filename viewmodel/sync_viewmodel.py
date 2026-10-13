@@ -22,7 +22,6 @@ class SyncViewModel:
     No dependency on tkinter — purely data and file operations.
     """
 
-    DEFAULT_ADB_RC2_ROOT = "adb:/sdcard/Android/data/dji.go.v5/files/waypoint"
     DEFAULT_MTP_RC2_ROOT = (
         "mtp:DJI RC 2|Internal shared storage|Android|data|dji.go.v5|files|waypoint"
     )
@@ -90,7 +89,7 @@ class SyncViewModel:
     # Internal helpers
     # ------------------------------------------------------------------
     def _is_device_backend_active(self) -> bool:
-        return self._rc_backend.get_connection_mode().strip().upper() in {"MTP", "ADB"}
+        return self._rc_backend.get_connection_mode().strip().upper() == "MTP"
 
     def clear_stale_preview_cache(self) -> None:
         root = (self._config.rc2_folder or "").strip()
@@ -170,9 +169,7 @@ class SyncViewModel:
             root=(self._config.rc2_folder or "").strip(),
             get_status=self._rc_backend.get_status,
             detect_mtp_root=lambda: self._windows_powershell_runner.detect_default_mtp_root(timeout_seconds=10),
-            get_adb_status=self.get_adb_status,
             probe_windows_devices=self._windows_powershell_runner.probe_present_rc2_devices,
-            default_adb_root=self.DEFAULT_ADB_RC2_ROOT,
         )
 
     def auto_detect_rc2_folder(self) -> Tuple[bool, str]:
@@ -216,7 +213,7 @@ class SyncViewModel:
     def set_rc2_folder(self, path: str) -> None:
         cleaned = path.strip()
         old_backend = self._rc_backend
-        if BackendFactory.path_scheme(cleaned) in {"adb", "mtp"}:
+        if BackendFactory.path_scheme(cleaned) == "mtp":
             self._config.rc2_folder = cleaned
         else:
             self._config.rc2_folder = os.path.normpath(cleaned)
@@ -289,21 +286,6 @@ class SyncViewModel:
 
     def delete_pc_kmz_file(self, kmz_file: KMZFile) -> Tuple[bool, str]:
         return self._pc_backend.delete_file(kmz_file)
-
-    def get_adb_status(self) -> Tuple[bool, str]:
-        """
-        Return (ready, message) for current ADB device state.
-        """
-        adb_backend = BackendFactory.create_rc(self.DEFAULT_ADB_RC2_ROOT, self._config)
-        try:
-            return adb_backend.get_status()
-        finally:
-            close_backend = getattr(adb_backend, "close", None)
-            if callable(close_backend):
-                try:
-                    close_backend()
-                except Exception:
-                    pass
 
     # ------------------------------------------------------------------
     # Core sync operation

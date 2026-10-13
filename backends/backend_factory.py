@@ -8,7 +8,6 @@ Backend selection matrix:
     Path prefix   | Windows              | macOS
     --------------|----------------------|------------------
     mtp:...       | WindowsMTPBackend    | MacMTPBackend
-    adb:...       | WindowsADBBackend    | MacADBBackend
     (invalid path)| UnavailableRCBackend
 
 PCBackend is always a single concrete class -- Python stdlib handles
@@ -19,8 +18,6 @@ from __future__ import annotations
 
 import os
 
-from backends.adb.mac_adb_backend import MacADBBackend
-from backends.adb.windows_adb_backend import WindowsADBBackend
 from backends.mtp.mac_mtp_backend import MacMTPBackend
 from backends.mtp.windows_mtp_backend import WindowsMTPBackend
 from backends.pc.pc_backend import PCBackend
@@ -57,20 +54,15 @@ class BackendFactory:
                 return MacMTPBackend(config)
             return WindowsMTPBackend(config)
 
-        if scheme == "adb":
-            if is_windows:
-                return WindowsADBBackend(config)
-            return MacADBBackend(config)
-
         if not cleaned:
             return UnavailableRCBackend(
-                "No RC-2 path configured yet. Set an 'mtp:' (Windows) or 'adb:' path to continue."
+                "No RC-2 path configured yet. Set an 'mtp:' path to continue."
             )
 
         # Non-empty path with no recognised protocol prefix.
         # RC-2 is an Android device; bare filesystem paths are not valid roots.
         return UnavailableRCBackend(
-            "RC-2 path must use the 'mtp:' prefix (Windows) or 'adb:' prefix. "
+            "RC-2 path must use the 'mtp:' prefix. "
             "A bare filesystem path is not valid — RC-2 is an Android device. "
             f"Got: {cleaned!r}"
         )

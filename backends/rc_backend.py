@@ -10,10 +10,7 @@ primitives (_raw_*) that perform the actual device communication.
 Hierarchy:
     RCBackend (concrete base -- all orchestration here)
     ├── WindowsMTPBackend  -- _raw_* via PowerShell Shell.Application COM
-    ├── MacMTPBackend      -- _raw_* via pymtp (libmtp)
-    └── ADBBackend         -- _raw_* via adb subprocess (unchanged)
-        ├── WindowsADBBackend
-        └── MacADBBackend
+    └── MacMTPBackend      -- _raw_* via pymtp (libmtp)
 
 Thread safety:
     Subclasses are responsible for any internal locking their _raw_*
@@ -63,7 +60,7 @@ class RCBackend(ABC):
     primitives. Subclasses must only implement those primitives.
     """
 
-    # Subclasses set this to the default MTP or ADB root path for their platform.
+    # Subclasses set this to the default MTP root path for their platform.
     DEFAULT_ROOT: str = ""
 
     def __init__(self, config: ConfigManager) -> None:
@@ -162,7 +159,7 @@ class RCBackend(ABC):
     @abstractmethod
     def _raw_connection_mode(self) -> str:
         """
-        Return the connection mode label: "MTP" | "ADB" | etc.
+        Return the connection mode label: "MTP".
         """
 
     # ==================================================================
@@ -622,14 +619,6 @@ class RCBackend(ABC):
                         if is_folder and any(token in lowered for token in ("history", "record", "mission", "meta", "index", "cache")):
                             _add_candidate(self.join_folder_path(parent_files, name))
             _add_candidate(parent_app)
-        elif root_scheme == "adb":
-            remote_root = _adb_remote_root(root)
-            _add_candidate(remote_root)
-            if "/" in remote_root:
-                parent_files = remote_root.rsplit("/", 1)[0]
-                _add_candidate(parent_files)
-                if "/" in parent_files:
-                    _add_candidate(parent_files.rsplit("/", 1)[0])
         else:
             _add_candidate(root)
 
@@ -768,14 +757,6 @@ class RCBackend(ABC):
             _add_candidate(root)
             _add_candidate(_mtp_parent_path(root, levels=1))
             _add_candidate(_mtp_parent_path(root, levels=2))
-        elif root_scheme == "adb":
-            remote_root = _adb_remote_root(root)
-            _add_candidate(remote_root)
-            if "/" in remote_root:
-                parent_files = remote_root.rsplit("/", 1)[0]
-                _add_candidate(parent_files)
-                if "/" in parent_files:
-                    _add_candidate(parent_files.rsplit("/", 1)[0])
         else:
             _add_candidate(root)
 
@@ -903,9 +884,6 @@ def _join_backend_path(path: str, name: str) -> str:
     raw = (path or "").strip()
     if raw.lower().startswith("mtp:"):
         return _mtp_join(raw, name)
-    if raw.lower().startswith("adb:"):
-        base = raw.rstrip("/")
-        return f"{base}/{name}"
     return os.path.join(raw, name)
 
 
@@ -1025,17 +1003,6 @@ def _expand_folder_candidates(
             queue_items.append((child, depth + 1))
 
     return ordered
-
-
-def _adb_remote_root(path: str) -> str:
-    raw = (path or "").strip()
-    if raw.lower().startswith("adb:"):
-        raw = raw[4:].strip()
-    if not raw:
-        return "/sdcard/Android/data/dji.go.v5/files/waypoint"
-    if not raw.startswith("/"):
-        raw = f"/{raw}"
-    return raw.replace("\\", "/")
 
 
 def _preview_cache_dir() -> str:

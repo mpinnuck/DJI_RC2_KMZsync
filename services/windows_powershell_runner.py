@@ -195,7 +195,7 @@ foreach ($segment in $segments) {{
 $ErrorActionPreference = 'SilentlyContinue'
 $devices = Get-PnpDevice -PresentOnly |
     Where-Object {
-        ($_.FriendlyName -match 'DJI|RC 2|ADB|MTP|Android') -or
+        ($_.FriendlyName -match 'DJI|RC 2|MTP|Android') -or
         ($_.InstanceId -match 'VID_2CA3')
     } |
     Select-Object FriendlyName, Class, Status

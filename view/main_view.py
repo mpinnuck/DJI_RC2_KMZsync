@@ -10,7 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk, filedialog, messagebox
 
-_APP_VERSION = "v4.2"
+_APP_VERSION = "v5.0"
 
 
 try:
@@ -105,8 +105,8 @@ class MainView:
         self._busy_popup: tk.Toplevel | None = None
         self._busy_popup_message_var: tk.StringVar | None = None
         self._busy_popup_progress: ttk.Progressbar | None = None
-        self._adb_status_button: ttk.Button | None = None
         self._copy_in_progress = False
+        self._copy_target_guid = ""
         self._copy_progress_after_id: str | None = None
         self._copy_progress_started_at = 0.0
         self._copy_progress_operation = ""
@@ -465,12 +465,6 @@ class MainView:
             text="Detect RC-2",
             command=self._detect_rc2,
         ).pack(side=tk.RIGHT, padx=(0, 6))
-        self._adb_status_button = ttk.Button(
-            log_header,
-            text="ADB Status",
-            command=self._check_adb_status,
-        )
-        self._adb_status_button.pack(side=tk.RIGHT, padx=(0, 6))
         ttk.Button(
             log_header,
             text="Inspect + Metadata",
@@ -886,7 +880,10 @@ class MainView:
                 return
             target_label = "dummy slot"
 
-        dest_filename, slot_has_existing_kmz = self._vm.resolve_copy_destination_filename(mission)
+        # Never query the RC-2 on the UI thread; use the already-loaded slot
+        # state for the log. The worker re-resolves the live filename.
+        dest_filename = mission.kmz_name if mission.kmz_name else f"{mission.guid}.kmz"
+        slot_has_existing_kmz = bool(mission.kmz_name)
         self._log(f"Copy requested: {kmz_file.filename} -> {target_label} {mission.guid}", level="INFO")
         self._log(
             f"Copy started: source={kmz_file.full_path} | destination={mission.full_folder_path}\\{dest_filename}",
@@ -900,6 +897,7 @@ class MainView:
         self._log(self._vm.confirm_copy_message(mission, kmz_file).replace("\n", " | "), level="INFO")
 
         self._pause_preview_background_for_copy()
+        self._copy_target_guid = mission.guid
         self._set_busy(True, "Copying mission to RC-2...")
         self._set_status("Copy in progress...", colour=_TEXT_DIM)
         self._copy_in_progress = True
@@ -950,6 +948,7 @@ class MainView:
         )
 
         self._pause_preview_background_for_copy()
+        self._copy_target_guid = mission.guid
         self._set_busy(True, "Restoring dummy slot...")
         self._set_status("Restore dummy in progress...", colour=_TEXT_DIM)
         self._copy_in_progress = True
@@ -1168,8 +1167,8 @@ class MainView:
             # RC writes can leave MTP unsettled briefly; defer preview pulls.
             self._preview_settle_until = time.monotonic() + 45.0
             self._log("Deferring preview background fetch for 45s after RC write.", level="DEBUG")
+            self._apply_copy_to_rc_locally()
             self._resume_preview_background_after_copy()
-            self._refresh()
             return
 
         self._set_status("✘  Copy failed.", colour=_ERROR)
@@ -1193,6 +1192,28 @@ class MainView:
         # Always clear copy pause state after a copy attempt. If RC-2 is
         # disconnected this will not restart preview fetch until reconnect.
         self._resume_preview_background_after_copy()
+
+    def _apply_copy_to_rc_locally(self) -> None:
+        """Reflect a successful RC-2 write on the one affected row.
+
+        A full RC-2 re-list costs several seconds; a write only changes this
+        slot's modified time, possibly its KMZ name, and invalidates its preview.
+        Use Refresh to pick up missions created on the RC-2 (e.g. Save As).
+        """
+        mission = next(
+            (m for m in self._last_rc2_missions if m.guid == self._copy_target_guid),
+            None,
+        )
+        if mission is None:
+            self._refresh()
+            return
+
+        if not mission.kmz_name:
+            mission.kmz_name = f"{mission.guid}.kmz"
+        mission.last_modified = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        self._last_preview_data[mission.guid] = None
+        self._render_rc2_tree()
+        self._refresh_mapping(rerender_rc2=False)
 
     @staticmethod
     def _copy_failure_indicates_disconnect(message: str) -> bool:
@@ -1245,29 +1266,6 @@ class MainView:
         self._set_status("✘  Delete failed.", colour=_ERROR)
         self._log(msg.replace("\n", " | "), level="ERROR")
         self._log(f"Delete failed after {elapsed_ms} ms", level="DEBUG")
-
-    def _check_adb_status(self) -> None:
-        if self._vm.get_rc2_connection_mode() == "ADB":
-            self._log("MTP mode switch requested.")
-            mtp_root = self._vm.DEFAULT_MTP_RC2_ROOT
-            self._vm.set_rc2_folder(mtp_root)
-            self._rc2_entry.delete(0, tk.END)
-            self._rc2_entry.insert(0, self._vm.rc2_folder)
-            self._update_connection_mode()
-            self._set_status("Switched to MTP mode.", colour=_SUCCESS)
-            self._log(f"RC-2 root switched to {mtp_root}.", level="OK")
-            self._refresh()
-            return
-
-        self._log("ADB status check requested.")
-        ok, message = self._vm.get_adb_status()
-        if ok:
-            self._set_status("ADB device ready.", colour=_SUCCESS)
-            self._log(message, level="OK")
-            return
-
-        self._set_status("✘  ADB not ready.", colour=_ERROR)
-        self._log(message, level="ERROR")
 
     def _inspect_selected_mission(self, deep: bool = False) -> None:
         if self._inspect_in_progress:
@@ -2365,7 +2363,6 @@ class MainView:
         mode = self._vm.get_rc2_connection_mode()
         colours = {
             "MTP": (_MODE_BG, _MODE_FG),
-            "ADB": ("#eff6ff", "#1d4ed8"),
             "Filesystem": ("#ecfdf5", "#166534"),
             "Unavailable": ("#fef2f2", "#b91c1c"),
             "Not Set": ("#f3f4f6", _TEXT_DIM),
@@ -2379,12 +2376,6 @@ class MainView:
 
         self._mode_var.set(f"Mode: {mode_text}")
         self._mode_label.configure(bg=bg, fg=fg)
-
-        if self._adb_status_button is not None:
-            if mode == "ADB":
-                self._adb_status_button.configure(text="MTP")
-            else:
-                self._adb_status_button.configure(text="ADB Status")
 
     def _set_busy(self, busy: bool, message: str) -> None:
         self._busy = busy
@@ -2409,7 +2400,6 @@ class MainView:
         popup.configure(bg=_PANEL_BG)
         popup.resizable(False, False)
         popup.transient(self._root)
-        popup.grab_set()
         popup.protocol("WM_DELETE_WINDOW", lambda: None)
 
         frame = tk.Frame(popup, bg=_PANEL_BG)

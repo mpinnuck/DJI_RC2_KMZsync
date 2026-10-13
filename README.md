@@ -151,14 +151,13 @@ After downloading:
 1. Extract the zip.
 2. Launch the app.
 3. Set PC KMZ Folder.
-4. Set RC-2 Root (MTP or ADB as needed).
+4. Set RC-2 Root (an `mtp:` path; this is the default).
 
 After those two folders are set, normal sync/copy flows are ready to use.
 
-Supported RC-2 access modes:
-- MTP (recommended; Explorer-style on Windows)
-- ADB (optional, untested)
-- Local filesystem path (when available)
+The app talks to the RC-2 over MTP only:
+- On Windows, Explorer-style MTP.
+- On macOS, libmtp/pymtp.
 
 ## Features
 
@@ -179,10 +178,7 @@ Runtime dependencies:
 - Python 3.10+ (tested with Python 3.14 in venv)
 - Pillow (mission preview decode)
 
-Optional tools:
-- ADB in PATH (only required for adb: mode)
-
-The app does not require ADB to run.
+The app talks to the RC-2 over MTP only:
 - On Windows, it uses the built-in Explorer/Shell MTP interface.
 - On macOS, it uses libmtp/pymtp-based access.
 
@@ -217,49 +213,6 @@ source .venvm/bin/activate
 ./.venvm/bin/python -m pip install -r requirements.txt
 ./.venvm/bin/python -m pip install pyinstaller
 ```
-
-## ADB Setup (optional)
-
-If you plan to use `adb:` RC-2 paths, install Android Platform Tools.
-
-Important:
-- The RC-2 must have USB debugging (developer/debug mode) enabled before ADB will connect.
-- ADB support in this app is currently untested and should be treated as experimental.
-
-Why install ADB if it is optional:
-- MTP/Explorer access can be unreliable on some PCs; ADB is a useful fallback path.
-- `adb devices` and `adb shell` provide better diagnostics when RC-2 connectivity is unclear.
-- ADB enables scriptable, repeatable command-line checks/copy operations.
-
-Windows install with winget:
-
-```powershell
-winget search platform-tools
-winget install --id Google.PlatformTools --exact
-```
-
-Verify ADB installation (Windows/macOS):
-
-```powershell
-adb version
-adb devices
-```
-
-On RC-2, enable USB debugging and accept the host authorization prompt.
-
-Verify you can browse RC waypoint storage over ADB:
-
-```powershell
-adb shell ls /sdcard/Android/data/dji.go.v5/files/waypoint
-```
-
-If needed, try the equivalent path:
-
-```powershell
-adb shell ls /storage/emulated/0/Android/data/dji.go.v5/files/waypoint
-```
-
-In the app, you can also use the `ADB Status` button in Activity Log as a quick connectivity check.
 
 ## Run From Source
 
@@ -410,7 +363,7 @@ Copy notes:
 Use Activity Log actions:
 - Quick Inspect: fast slot + KMZ structure checks.
 - Deep Inspect: includes metadata-history and binary candidate probing.
-- Detect RC-2 and ADB Status: connectivity checks.
+- Detect RC-2: connectivity check.
 
 ## Tests
 

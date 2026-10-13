@@ -173,7 +173,7 @@ class MacMTPBackend(RCBackend):
         self._connection_lock = threading.RLock()
         self._last_transfer_monotonic: float | None = None
         self._transfer_reconnect_idle_seconds = float(
-            os.environ.get("DJIRC2KMZSYNC_MTP_TRANSFER_RECONNECT_IDLE_SECONDS", "15")
+            os.environ.get("DJIRC2KMZSYNC_MTP_TRANSFER_RECONNECT_IDLE_SECONDS", "0")
         )
         # Folder and file listing caches valid for the life of one connection.
         self._folder_cache: list | None = None
@@ -247,7 +247,6 @@ class MacMTPBackend(RCBackend):
         try:
             with self._session():
                 self._refresh_session_before_transfer("read")
-                self.invalidate_transfer_caches()
                 retry_attempts = 2
                 cache_key = self._read_item_cache_key(folder_path, filename)
                 cached_item_id = self._last_read_item_ids.get(cache_key)
@@ -274,7 +273,7 @@ class MacMTPBackend(RCBackend):
                             retry_attempts,
                             filename,
                         )
-                        self.invalidate_transfer_caches()
+                        self._drop_listing_caches()
                         entry = self._find_file(folder_path, filename)
                         if entry is not None:
                             break
@@ -319,7 +318,7 @@ class MacMTPBackend(RCBackend):
                         )
                         self._disconnect()
                         self._ensure_connected()
-                        self.invalidate_transfer_caches()
+                        self._drop_listing_caches()
 
                 _LOG.warning(
                     "MTP read fast attempt failed for %s (item_id=%s); entering in-session retries.",
@@ -335,7 +334,7 @@ class MacMTPBackend(RCBackend):
                         retry_attempts,
                         filename,
                     )
-                    self.invalidate_transfer_caches()
+                    self._drop_listing_caches()
 
                     entry_retry = self._find_file(folder_path, filename)
                     if entry_retry is None:
@@ -381,7 +380,7 @@ class MacMTPBackend(RCBackend):
                                     )
                                     self._disconnect()
                                     self._ensure_connected()
-                                    self.invalidate_transfer_caches()
+                                    self._drop_listing_caches()
 
                         _LOG.warning(
                             "MTP read retry %s/%s for %s: file not found after cache refresh.",
@@ -429,7 +428,7 @@ class MacMTPBackend(RCBackend):
                             )
                             self._disconnect()
                             self._ensure_connected()
-                            self.invalidate_transfer_caches()
+                            self._drop_listing_caches()
                     else:
                         _LOG.warning(
                             "MTP read retry %s/%s for %s failed (item_id=%s).",
@@ -459,7 +458,6 @@ class MacMTPBackend(RCBackend):
         try:
             with self._session():
                 self._refresh_session_before_transfer("write")
-                self.invalidate_transfer_caches()
                 folder = self._resolve_folder(dest_folder)
                 if folder is None:
                     return False, f"Destination folder not found: {dest_folder}"
@@ -469,8 +467,10 @@ class MacMTPBackend(RCBackend):
                     int(folder.folder_id), dest_filename
                 )
                 if existing is not None:
+                    deleted = False
                     try:
                         self._quiet(self._mtp.delete_object, int(existing.item_id))
+                        deleted = True
                     except Exception as exc:
                         # Stale item IDs can occur with lagging MTP indices.
                         # Continue and let the subsequent write proceed.
@@ -479,13 +479,16 @@ class MacMTPBackend(RCBackend):
                             dest_filename,
                             self._fmt_exc(exc),
                         )
-                    # Deletions can be asynchronous over MTP; poll briefly so
-                    # the immediate upload does not race the old object state.
-                    self._file_cache = None
-                    self._files_by_parent_cache = None
-                    self._wait_for_file_delete(int(folder.folder_id), dest_filename)
+                    if deleted:
+                        self._cache_remove_file(int(existing.item_id))
+                    else:
+                        # Deletions can be asynchronous over MTP; poll briefly
+                        # so the upload does not race the old object state.
+                        self._drop_listing_caches()
+                        self._wait_for_file_delete(int(folder.folder_id), dest_filename)
 
                 send_fn = self._mtp.mtp.LIBMTP_Send_File_From_File
+                sent: dict = {}
 
                 def _send_once(target_folder) -> int:
                     filetype = self._quiet(self._mtp.find_filetype, local_source)
@@ -498,6 +501,7 @@ class MacMTPBackend(RCBackend):
                     )
                     metadata.parent_id = int(target_folder.folder_id)
                     metadata.storage_id = int(target_folder.storage_id)
+                    sent["metadata"] = metadata
                     return self._quiet(
                         send_fn,
                         self._mtp.device,
@@ -518,7 +522,6 @@ class MacMTPBackend(RCBackend):
                     # retry once with freshly resolved folder metadata.
                     self._disconnect()
                     self._ensure_connected()
-                    self.invalidate_transfer_caches()
                     folder_retry = self._resolve_folder(dest_folder)
                     if folder_retry is None:
                         raise RuntimeError(
@@ -533,11 +536,11 @@ class MacMTPBackend(RCBackend):
                             self._quiet(self._mtp.delete_object, int(existing_retry.item_id))
                         except Exception:
                             pass
-                        self._file_cache = None
-                        self._files_by_parent_cache = None
+                        self._drop_listing_caches()
                         self._wait_for_file_delete(int(folder_retry.folder_id), dest_filename)
 
                     retry_ret = _send_once(folder_retry)
+                    folder = folder_retry
                     if retry_ret != 0:
                         try:
                             self._quiet(self._mtp.debug_stack)
@@ -549,9 +552,7 @@ class MacMTPBackend(RCBackend):
                             f"for '{os.path.basename(local_source)}' "
                             f"to '{dest_filename}'"
                         )
-                # Invalidate caches -- file listing has changed.
-                self._file_cache = None
-                self._files_by_parent_cache = None
+                self._record_uploaded_file(folder, dest_filename, sent.get("metadata"))
                 self._last_read_item_ids = {}
                 self._mark_transfer_activity()
             return True, f"Copied to {_mtp_join(dest_folder, dest_filename)}"
@@ -565,7 +566,6 @@ class MacMTPBackend(RCBackend):
             return False, self._unavailable()
         try:
             with self._session():
-                self.invalidate_transfer_caches()
                 entry = self._find_file(folder, filename)
                 if entry is None:
                     return False, f"MTP file not found: {filename}"
@@ -587,8 +587,7 @@ class MacMTPBackend(RCBackend):
                 if entry is None:
                     return True, "NOT_FOUND"
                 self._quiet(self._mtp.delete_object, int(entry.item_id))
-                self._file_cache = None
-                self._files_by_parent_cache = None
+                self._cache_remove_file(int(entry.item_id))
             return True, f"Deleted {filename}"
         except Exception as exc:
             return False, f"MTP delete failed:\n{self._fmt_exc(exc)}"
@@ -822,6 +821,11 @@ class MacMTPBackend(RCBackend):
         self._last_transfer_monotonic = time.monotonic()
 
     def _refresh_session_before_transfer(self, op_name: str) -> None:
+        # A full reconnect costs ~16s and can re-enumerate only part of the
+        # device, so it is opt-in. Failed reads/writes already reconnect and
+        # retry on demand.
+        if self._transfer_reconnect_idle_seconds <= 0:
+            return
         if self._last_transfer_monotonic is None:
             return
         idle_for = time.monotonic() - self._last_transfer_monotonic
@@ -836,16 +840,87 @@ class MacMTPBackend(RCBackend):
         self._ensure_connected()
 
     def invalidate_transfer_caches(self) -> None:
-        """Clear folder/file caches so copy operations use live device state."""
+        """Called before copy operations; intentionally keeps the listing cache.
+
+        Each full device listing costs several seconds on the RC-2, so the index
+        built at refresh time is reused and patched in place by writes/deletes.
+        Refresh (invalidate_cache) and read-retry paths drop it explicitly.
+        """
+
+    def _drop_listing_caches(self) -> None:
         self._folder_cache = None
         self._folders_by_parent_cache = None
         self._file_cache = None
         self._files_by_parent_cache = None
 
+    def _cache_remove_file(self, item_id: int) -> None:
+        if self._file_cache is not None:
+            self._file_cache = [
+                e for e in self._file_cache if int(getattr(e, "item_id", -1)) != item_id
+            ]
+        if self._files_by_parent_cache is not None:
+            for parent_id, entries in list(self._files_by_parent_cache.items()):
+                self._files_by_parent_cache[parent_id] = [
+                    e for e in entries if int(getattr(e, "item_id", -1)) != item_id
+                ]
+
+    def _cache_add_file(self, entry) -> None:
+        if self._file_cache is not None:
+            self._file_cache.append(entry)
+        if self._files_by_parent_cache is not None:
+            self._files_by_parent_cache.setdefault(
+                int(getattr(entry, "parent_id", -1)), []
+            ).append(entry)
+
+    def _device_file_entry(self, item_id: int):
+        """Fetch one object's metadata from the device (cheap, unlike a full listing)."""
+        get_meta = getattr(self._mtp.mtp, "LIBMTP_Get_Filemetadata", None)
+        if get_meta is None or item_id <= 0:
+            return None
+        try:
+            get_meta.restype = ctypes.POINTER(_pymtp.LIBMTP_File)
+            ptr = self._quiet(get_meta, self._mtp.device, ctypes.c_uint32(item_id))
+            if not ptr:
+                return None
+            raw = ptr.contents
+            entry = _pymtp.LIBMTP_File(
+                item_id=int(raw.item_id),
+                parent_id=int(raw.parent_id),
+                storage_id=int(raw.storage_id),
+                filename=raw.filename,
+                filesize=int(raw.filesize),
+                modificationdate=int(raw.modificationdate),
+                filetype=int(raw.filetype),
+            )
+            destroy = getattr(self._mtp.mtp, "LIBMTP_destroy_file_t", None)
+            if destroy is not None:
+                try:
+                    destroy(ptr)
+                except Exception:
+                    pass
+            return entry
+        except Exception as exc:
+            _LOG.debug("Get_Filemetadata(%s) failed: %s", item_id, self._fmt_exc(exc))
+            return None
+
+    def _record_uploaded_file(self, folder, dest_filename: str, sent_metadata) -> None:
+        """Patch the listing cache for a file just uploaded, using device-reported metadata.
+
+        Falls back to dropping the cache (next lookup re-lists) if the device
+        cannot report the new object, so size verification stays honest.
+        """
+        new_id = int(getattr(sent_metadata, "item_id", 0) or 0)
+        entry = self._device_file_entry(new_id)
+        if entry is None:
+            self._drop_listing_caches()
+            return
+        self._cache_remove_file(new_id)
+        self._cache_add_file(entry)
+
     def invalidate_cache(self) -> None:
         """Clear preview + listing caches so refresh sees newly created missions."""
         super().invalidate_cache()
-        self.invalidate_transfer_caches()
+        self._drop_listing_caches()
         self._last_read_item_ids = {}
 
     def _wait_for_file_delete(self, folder_id: int, filename: str, timeout: float = 2.5) -> None:
