@@ -542,6 +542,9 @@ class RCBackend(ABC):
         """Clear the preview items listing cache (call when rc2_folder changes)."""
         self._preview_items_cache.clear()
 
+    def refresh_session(self) -> None:
+        """Prepare the device session for an explicit mission refresh."""
+
     # ------------------------------------------------------------------
     # Internal helpers shared by all subclasses
     # ------------------------------------------------------------------

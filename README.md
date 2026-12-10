@@ -321,6 +321,7 @@ Use this workflow to push a PC KMZ to RC-2, edit it on the RC, and pull the edit
 13. Press Save and select "Save As". A new mission will be created.
 14. In the RC UI, rename the new mission as required.
 15. Return to the app and click Refresh.
+    On macOS, Refresh checks the RC-2 storage and only reopens the MTP session (adds roughly a minute) when the controller changed, such as after a Save As.
 16. The newly created mission will be highlighted in light green after the refresh:
   - New GUID rows are highlighted light green for that refresh cycle.
   - On the next refresh, that row returns to normal background.

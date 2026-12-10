@@ -189,6 +189,8 @@ class MacMTPBackend(RCBackend):
         self._logged_global_file_index = False
         self._last_read_item_ids: dict[str, int] = {}
         self._last_fast_pull_exception: Exception | None = None
+        # Device storage state when the libmtp object list was last in sync.
+        self._listing_fingerprint: tuple | None = None
 
     # ==================================================================
     # _raw_* primitives
@@ -555,6 +557,7 @@ class MacMTPBackend(RCBackend):
                 self._record_uploaded_file(folder, dest_filename, sent.get("metadata"))
                 self._last_read_item_ids = {}
                 self._mark_transfer_activity()
+                self._note_own_device_change()
             return True, f"Copied to {_mtp_join(dest_folder, dest_filename)}"
         except Exception as exc:
             return False, f"MTP write failed:\n{self._fmt_exc(exc)}"
@@ -588,6 +591,7 @@ class MacMTPBackend(RCBackend):
                     return True, "NOT_FOUND"
                 self._quiet(self._mtp.delete_object, int(entry.item_id))
                 self._cache_remove_file(int(entry.item_id))
+                self._note_own_device_change()
             return True, f"Deleted {filename}"
         except Exception as exc:
             return False, f"MTP delete failed:\n{self._fmt_exc(exc)}"
@@ -605,6 +609,7 @@ class MacMTPBackend(RCBackend):
                 self._folders_by_parent_cache = None
                 self._file_cache   = None
                 self._files_by_parent_cache = None
+                self._note_own_device_change()
             segments = _mtp_segments(folder_path)
             name = segments[-1] if segments else folder_path
             return True, f"Deleted {name}"
@@ -816,6 +821,7 @@ class MacMTPBackend(RCBackend):
         self._files_by_parent_cache = None
         self._logged_global_file_index = False
         self._last_read_item_ids = {}
+        self._listing_fingerprint = None
 
     def _mark_transfer_activity(self) -> None:
         self._last_transfer_monotonic = time.monotonic()
@@ -922,6 +928,44 @@ class MacMTPBackend(RCBackend):
         super().invalidate_cache()
         self._drop_listing_caches()
         self._last_read_item_ids = {}
+
+    def refresh_session(self) -> None:
+        """Reopen the session only when the device changed behind our back.
+
+        libmtp keeps its own object list until the device is reopened, and
+        rebuilding it is slow, so a cheap live storage check decides.
+        """
+        with self._connection_lock:
+            if not self._connected:
+                return
+            try:
+                current = self._live_fingerprint()
+            except Exception:
+                current = None
+            if current is None or current != self._listing_fingerprint:
+                self._disconnect()
+
+    def _live_fingerprint(self) -> tuple:
+        """Query storage usage from the device; any file written changes it."""
+        self._quiet(self._mtp.get_freespace)
+        values = []
+        node = self._mtp.device.contents.storage
+        while node:
+            storage = node.contents
+            values.append((
+                int(storage.id),
+                int(storage.FreeSpaceInBytes),
+                int(storage.FreeSpaceInObjects),
+            ))
+            node = storage.next
+        return tuple(values)
+
+    def _note_own_device_change(self) -> None:
+        """Accept this app's own writes so they don't trigger a reconnect."""
+        try:
+            self._listing_fingerprint = self._live_fingerprint()
+        except Exception:
+            self._listing_fingerprint = None
 
     def _wait_for_file_delete(self, folder_id: int, filename: str, timeout: float = 2.5) -> None:
         delete_deadline = time.monotonic() + timeout
@@ -1132,6 +1176,7 @@ class MacMTPBackend(RCBackend):
                 self._file_cache   = None
                 self._files_by_parent_cache = None
                 self._logged_global_file_index = False
+                self._note_own_device_change()
                 return
             except Exception as exc:
                 last_exc = exc

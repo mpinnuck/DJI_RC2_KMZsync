@@ -10,7 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import ttk, filedialog, messagebox
 
-_APP_VERSION = "v5.0"
+_APP_VERSION = "v5.1"
 
 
 try:
@@ -117,6 +117,7 @@ class MainView:
         self._delete_in_progress = False
         self._force_mapping_rerender_on_next_refresh_done = False
         self._refresh_pending = False
+        self._refresh_session_pending = False
         self._preview_bg_in_progress = False
         self._preview_retry_after_id: str | None = None
         self._preview_retry_attempt = 0
@@ -378,7 +379,7 @@ class MainView:
         ttk.Button(
             header,
             text="Refresh",
-            command=self._refresh,
+            command=lambda: self._refresh(renew_rc2_session=True),
             style="Accent.TButton"
         ).pack(side=tk.RIGHT, padx=(0, 8), pady=8)
 
@@ -1477,11 +1478,14 @@ class MainView:
     # ------------------------------------------------------------------
     # Tree population
     # ------------------------------------------------------------------
-    def _refresh(self) -> None:
+    def _refresh(self, *, renew_rc2_session: bool = False) -> None:
         if self._busy:
             self._refresh_pending = True
+            self._refresh_session_pending |= renew_rc2_session
             return
 
+        renew_rc2_session |= self._refresh_session_pending
+        self._refresh_session_pending = False
         self._cancel_rc2_background_retry(reset_attempts=False)
         self._cancel_preview_background_retry(reset_attempts=True)
         self._flush_path_entries()
@@ -1509,7 +1513,9 @@ class MainView:
 
             def _load_rc2() -> None:
                 try:
-                    missions, rc2_error, preview_data = self._load_rc2_payload()
+                    missions, rc2_error, preview_data = self._load_rc2_payload(
+                        renew_rc2_session=renew_rc2_session,
+                    )
                     self._refresh_queue.put(("rc", serial, missions, rc2_error, preview_data))
                 except Exception as exc:
                     self._refresh_queue.put(("error", serial, f"RC-2 refresh failed: {exc}"))
@@ -1530,9 +1536,13 @@ class MainView:
     def _load_rc2_payload(
         self,
         preview_copy_timeout_seconds: int | None = None,
+        *,
+        renew_rc2_session: bool = False,
     ) -> tuple[list[RC2Mission], str | None, dict[str, bytes | None]]:
         preview_started = time.monotonic()
         with self._rc2_scan_lock:
+            if renew_rc2_session:
+                self._vm.refresh_rc2_session()
             missions = self._vm.load_rc2_missions()
             rc2_error = self._vm.consume_last_error()
 

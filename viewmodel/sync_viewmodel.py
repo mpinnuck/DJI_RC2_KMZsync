@@ -247,6 +247,9 @@ class SyncViewModel:
     # ------------------------------------------------------------------
     # Data loading
     # ------------------------------------------------------------------
+    def refresh_rc2_session(self) -> None:
+        self._rc_backend.refresh_session()
+
     def load_rc2_missions(self) -> List[RC2Mission]:
         """
         Scan the RC-2 root folder. Each sub-directory is a GUID mission slot.
