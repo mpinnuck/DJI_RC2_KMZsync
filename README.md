@@ -1,6 +1,6 @@
 # DJI RC-2 KMZ Mission Sync
 
-Desktop utility for syncing Dronelink KMZ missions between your computer and DJI RC-2 mission slots.
+Desktop utility for syncing DJI Mission Planner KMZ missions between your computer and DJI RC-2 mission slots.
 
 Note: This app and workflow are intended for DJI drones where DJI has not provided a public SDK integration path, such as the Air 3S.
 
@@ -57,8 +57,8 @@ In the app:
 6. After RC edits, click right COPY (RC-2 to PC) to pull updates back.
 
 Air 3S note:
-- If you build missions in Dronelink, set PC KMZ Folder to your Dronelink KMZ export folder.
-- Export new Dronelink missions into that same folder so they appear in the app's PC list for sync.
+- If you build missions in DJI Mission Planner, set PC KMZ Folder to your DJI Mission Planner KMZ export folder.
+- Export new DJI Mission Planner missions into that same folder so they appear in the app's PC list for sync.
 - No manual `dummy.kmz` file creation is required.
 - When the configured dummy slot is selected in RC-2 and you click right COPY without selecting a PC target, the app creates/updates `dummy.kmz` in the PC KMZ folder root.
 
@@ -75,7 +75,7 @@ Complete this once before normal use.
   - Connect RC-2 to your computer.
   - Launch DJI RC-2 KMZ Mission Sync.
   - Set RC-2 Root and PC KMZ Folder if they are not already set.
-  - For Air 3S with Dronelink, point PC KMZ Folder at your Dronelink KMZ export directory.
+  - For Air 3S with DJI Mission Planner, point PC KMZ Folder at your DJI Mission Planner KMZ export directory.
   - Click Sync/Refresh and wait until the RC and PC lists are populated.
 3. Set the dummy mission in the app.
   - In the RC-2 mission list, click the dummy mission you created.

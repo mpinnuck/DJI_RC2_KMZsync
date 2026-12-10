@@ -364,7 +364,7 @@ class MainView:
         tk.Label(header, text="DJI RC-2  KMZ Mission Sync",
                  bg=_PANEL_BG, fg=_ACCENT, font=("Segoe UI", 13, "bold")).pack(
             side=tk.LEFT, padx=16, pady=10)
-        tk.Label(header, text="RC-2  ←→  Dronelink",
+        tk.Label(header, text="RC-2  ←→  DJI Mission Planner",
                  bg=_PANEL_BG, fg=_TEXT_DIM, font=_FONT_SMALL).pack(
             side=tk.LEFT, padx=4, pady=10)
         tk.Label(
@@ -751,7 +751,7 @@ class MainView:
         top_frame = tk.Frame(frame, bg=_PANEL_BG)
         top_frame.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 2))
 
-        tk.Label(top_frame, text="PC Source  —  Dronelink KMZ Files",
+        tk.Label(top_frame, text="PC Source  —  DJI Mission Planner KMZ Files",
                  bg=_PANEL_BG, fg=_ACCENT2, font=_FONT_TITLE).pack(anchor=tk.W)
         tk.Label(top_frame, text="select the mission to inject",
                  bg=_PANEL_BG, fg=_TEXT_DIM, font=_FONT_SMALL).pack(
@@ -1070,7 +1070,7 @@ class MainView:
     def _delete_selected_kmz(self) -> None:
         kmz_file = self._selected_kmz()
         if kmz_file is None:
-            self._set_status("Select a Dronelink KMZ file to delete.", colour=_ERROR)
+            self._set_status("Select a DJI Mission Planner KMZ file to delete.", colour=_ERROR)
             self._log("Delete blocked: no PC KMZ selected.", level="WARN")
             return
 
